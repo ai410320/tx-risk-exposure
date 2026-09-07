@@ -4,6 +4,13 @@ import { useDashboardStore } from '../stores/dashboard'
 import BaseChart from '../components/BaseChart.vue'
 import { chipOiPcrOption, chipPcrKlineOption, chipSpotFutOption } from '../charts/options'
 import { useNarrow } from '../charts/useNarrow'
+import {
+  PCR_LOW,
+  buildStrikeLadder,
+  interpretPcr,
+  optionPlayRows,
+} from '../outlook/optionStrikes'
+import { biasClass } from '../outlook/regime'
 
 const store = useDashboardStore()
 const narrow = useNarrow()
@@ -71,6 +78,34 @@ const biasTone = computed(() => {
 const spotOpt = computed(() => chipSpotFutOption(store.series, windowSize.value, narrow.value))
 const oiOpt = computed(() => chipOiPcrOption(store.series, windowSize.value, narrow.value))
 const pcrKOpt = computed(() => chipPcrKlineOption(store.series, windowSize.value, narrow.value))
+
+const refPrice = computed(() => {
+  const live = store.quote?.price ?? store.data?.live_risk?.price
+  if (live != null && Number(live) > 0) return Number(live)
+  const close = at('close')
+  return close != null && Number(close) > 0 ? Number(close) : null
+})
+
+const refPriceSource = computed(() => {
+  const live = store.quote?.price ?? store.data?.live_risk?.price
+  if (live != null && Number(live) > 0) return '即時報價'
+  if (at('close') != null) return '選定日收盤'
+  return '—'
+})
+
+const pcrNow = computed(() => {
+  const v = at('opt_foreign_pcr')
+  return v == null || Number.isNaN(Number(v)) ? null : Number(v)
+})
+
+const pcrInfo = computed(() => interpretPcr(pcrNow.value))
+const strikeLadder = computed(() => buildStrikeLadder(refPrice.value, 100))
+const optionRows = computed(() => optionPlayRows(strikeLadder.value, pcrInfo.value))
+
+const lowPcrFollowCall = computed(() => {
+  if (pcrInfo.value.zone !== 'low') return false
+  return true
+})
 </script>
 
 <template>
@@ -139,6 +174,51 @@ const pcrKOpt = computed(() => chipPcrKlineOption(store.series, windowSize.value
       <div class="label">外資選擇權 PCR</div>
       <div class="value">{{ fmtNum(at('opt_foreign_pcr'), 2) }}</div>
     </div>
+  </div>
+
+  <div class="banner" :class="biasClass(pcrInfo.tone === 'bull' ? 'bull' : pcrInfo.tone === 'bear' ? 'bear' : 'range')">
+    {{ pcrInfo.label }}
+  </div>
+  <p class="page-cap">{{ pcrInfo.summary }}</p>
+  <p class="page-cap" :style="lowPcrFollowCall ? 'color:#b45309;font-weight:600' : ''">
+    {{ pcrInfo.callHint }}
+  </p>
+  <p v-if="lowPcrFollowCall" class="page-cap">
+    低 PCR（≤{{ PCR_LOW }}）≠「跟著法人買 Call」的下單指令：它只表示外資賣權相對買權偏少。
+    若要當衛星多單，優先下方 <strong>ATM／+2%</strong>，避開 +5% 遠價外；並仍以 Exposure 與走勢判讀為準。
+  </p>
+
+  <div class="card">
+    <h3>TXO 參考履約價（依 {{ refPriceSource }}）</h3>
+    <p class="page-cap">
+      現價約 {{ refPrice == null ? '—' : Math.round(refPrice) }}，履約價以 100 點取整（常見月／近價間距）。
+      到期別請自行選近月或次近月；近月時間價值耗損較快。
+    </p>
+    <div v-if="strikeLadder" class="metrics">
+      <div class="metric"><div class="label">ATM 平值</div><div class="value">{{ strikeLadder.atm }}</div></div>
+      <div class="metric"><div class="label">Call 淺價外 +2%</div><div class="value">{{ strikeLadder.callSoft }}</div></div>
+      <div class="metric"><div class="label">Call 遠價外 +5%</div><div class="value">{{ strikeLadder.callFar }}</div></div>
+      <div class="metric"><div class="label">Put 淺價外 −2%</div><div class="value">{{ strikeLadder.putSoft }}</div></div>
+      <div class="metric"><div class="label">Put 遠價外 −5%</div><div class="value">{{ strikeLadder.putFar }}</div></div>
+    </div>
+    <table v-if="optionRows.length" style="margin-top:12px">
+      <thead>
+        <tr><th>方向</th><th>履約價</th><th>類型</th><th>何時考慮</th><th>風險</th></tr>
+      </thead>
+      <tbody>
+        <tr v-for="(r, i) in optionRows" :key="i">
+          <td>{{ r.side }}</td>
+          <td><strong>{{ r.strike }}</strong></td>
+          <td>{{ r.style }}</td>
+          <td>{{ r.role }}</td>
+          <td>{{ r.risk }}</td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="page-cap" style="margin-top:10px">
+      記法：想<strong>較穩</strong> → ATM／淺價外；想<strong>較大賺</strong> → 遠價外但最易歸零。
+      低 PCR 只提高「氣氛偏多」的權重，不取消盤整期「不追高、等回測」的原則。
+    </p>
   </div>
 
   <div class="card">
