@@ -21,20 +21,23 @@ const chip = computed(() => store.data?.chip || {})
 const availableDates = computed(() => {
   const dates = store.series?.date || []
   const spot = store.series?.spot_foreign_net || []
-  return dates.filter((_, i) => spot[i] != null)
+  const fromSeries = dates.filter((_, i) => spot[i] != null)
+  // 若摘要卡已有更新的籌碼日，確保可選
+  const tip = chip.value?.date
+  if (tip && !fromSeries.includes(tip)) return [...fromSeries, tip]
+  return fromSeries
 })
 
 const selectedDate = ref('')
 watch(
-  chartDates,
+  availableDates,
   (dates) => {
     if (!dates.length) {
       selectedDate.value = ''
       return
     }
     if (!dates.includes(selectedDate.value)) {
-      const withChip = availableDates.value.filter((d) => dates.includes(d))
-      selectedDate.value = withChip.at(-1) || dates.at(-1)
+      selectedDate.value = dates.at(-1)
     }
   },
   { immediate: true },
@@ -47,8 +50,19 @@ const selectedIndex = computed(() => {
 
 function at(key) {
   const i = selectedIndex.value
-  if (i < 0) return null
-  return store.series[key]?.[i] ?? null
+  if (i < 0) {
+    // series 尚未補上該日時，回退摘要卡
+    if (chip.value?.date === selectedDate.value && key in (chip.value || {})) {
+      return chip.value[key]
+    }
+    return null
+  }
+  const v = store.series[key]?.[i]
+  if (v != null) return v
+  if (chip.value?.date === selectedDate.value && key in (chip.value || {})) {
+    return chip.value[key]
+  }
+  return null
 }
 
 function fmtNum(v, digits = 1) {
@@ -112,14 +126,19 @@ const lowPcrFollowCall = computed(() => {
   <h2 class="page-title">籌碼：三大法人現貨 × 期選留倉</h2>
   <p class="page-cap">
     補上「誰在買／誰在避險」。計入 Risk 的 <strong>Group H（上限 10）</strong>：偏空籌碼會提高多單風險分。
-    資料為交易所日結算後才齊，盤中仍看前一交易日；單位：現貨＝億元、期貨／選擇權＝口數。
+    資料為交易所日結算後才齊；籌碼有時會比台指日K早一天到，頁面會先顯示最新籌碼日。
+    單位：現貨＝億元、期貨／選擇權＝口數。
   </p>
+
+  <div v-if="chip.note" class="banner" style="background:#fff7ed;color:#9a3412">
+    {{ chip.note }}
+  </div>
 
   <div class="toolbar">
     <label>
       查看日期
       <select v-model="selectedDate">
-        <option v-for="d in chartDates" :key="d" :value="d">{{ d }}</option>
+        <option v-for="d in availableDates" :key="d" :value="d">{{ d }}</option>
       </select>
     </label>
     <button

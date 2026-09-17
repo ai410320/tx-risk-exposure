@@ -292,6 +292,8 @@ def build_dashboard_payload(lookback: int, percentile: float) -> dict:
 
     # 台指日盤尚未結算時，frame 可能停在昨天；把外部市場「當日真實列」補進 series
     series = _append_newer_external_to_series(series, chart_cols, lookback)
+    # 法人籌碼常比 TX 日K 早到：把較新的籌碼日補進 series，避免籌碼頁看不到
+    series = _append_newer_chip_to_series(series, chart_cols, chip)
 
     month_dev_out = {
         "date": pd.to_datetime(month_dev_series["date"]).dt.strftime("%Y-%m-%d").tolist()
@@ -398,7 +400,7 @@ def build_dashboard_payload(lookback: int, percentile: float) -> dict:
         "live_risk": live,
         "early_alerts": early_alerts,
         "backtest": backtest,
-        "chip": chip_snapshot(last),
+        "chip": _chip_payload(chip, last, last_date),
         "series": series,
         "monthly_k": {
             "month": monthly["month"].astype(str).tolist() if not monthly.empty else [],
@@ -409,6 +411,110 @@ def build_dashboard_payload(lookback: int, percentile: float) -> dict:
         },
         "month_dev_series": month_dev_out,
     }
+
+
+def _chip_payload(chip: pd.DataFrame | None, frame_last: pd.Series, frame_last_date: str) -> dict:
+    """籌碼摘要優先用籌碼表最新列（可晚於／早於 TX 日K）。"""
+    row = frame_last
+    chip_ahead = False
+    if chip is not None and not chip.empty:
+        crow = chip.iloc[-1]
+        chip_day = pd.Timestamp(crow["date"]).strftime("%Y-%m-%d")
+        if chip_day >= frame_last_date:
+            row = crow
+            chip_ahead = chip_day > frame_last_date
+    snap = chip_snapshot(row)
+    if chip_ahead:
+        snap["tx_as_of"] = frame_last_date
+        snap["note"] = (
+            f"籌碼已更新至 {snap.get('date')}；台指日K 目前只到 {frame_last_date}，"
+            "Risk／K 線尚待日K入庫後才會對齊。"
+        )
+    return snap
+
+
+def _append_newer_chip_to_series(series: dict, chart_cols: dict, chip: pd.DataFrame | None) -> dict:
+    """籌碼常比 TX 日K／外部市場早或晚到：回填已有日期，並補上尚未出現的籌碼日。"""
+    from .risk.groups import score_chip
+    from .risk.position import chip_exposure_cap
+
+    if chip is None or chip.empty or not series.get("date"):
+        return series
+
+    chip_keys = (
+        "spot_foreign_net",
+        "spot_trust_net",
+        "spot_dealer_net",
+        "spot_total_net",
+        "spot_foreign_net_5d",
+        "fut_foreign_deal_net",
+        "fut_foreign_oi_net",
+        "fut_foreign_oi_chg",
+        "opt_foreign_pcr",
+        "opt_foreign_call_oi_net",
+        "opt_foreign_put_oi_net",
+        "chip_bias",
+        "chip_label",
+    )
+
+    cdf = chip.copy()
+    cdf["date"] = pd.to_datetime(cdf["date"]).dt.tz_localize(None).dt.normalize()
+    by_day = {
+        pd.Timestamp(r["date"]).strftime("%Y-%m-%d"): r
+        for _, r in cdf.iterrows()
+    }
+
+    out = {k: list(v) if isinstance(v, list) else v for k, v in series.items()}
+    n = len(out["date"])
+    for col in chart_cols:
+        if col != "date" and col not in out:
+            out[col] = [None] * n
+
+    def _write_chip(idx: int, row: pd.Series) -> None:
+        for col in chip_keys:
+            if col not in out:
+                out[col] = [None] * len(out["date"])
+            if col in row.index and pd.notna(row[col]):
+                kind = chart_cols.get(col, "float")
+                out[col][idx] = str(row[col]) if kind == "str" else float(row[col])
+        if "score_H" in out:
+            try:
+                out["score_H"][idx] = float(score_chip(row))
+            except Exception:
+                pass
+        if "chip_cap" in out:
+            try:
+                cap = chip_exposure_cap(row.get("chip_bias"), row.get("opt_foreign_pcr"))
+                out["chip_cap"][idx] = None if cap is None else float(cap)
+            except Exception:
+                pass
+
+    # 1) 回填：series 已有該日但籌碼欄是空的（常見於外部市場先補了日期）
+    for i, day in enumerate(list(out["date"])):
+        row = by_day.get(day)
+        if row is None:
+            continue
+        spots = out.get("spot_foreign_net") or []
+        if i < len(spots) and spots[i] is None:
+            _write_chip(i, row)
+
+    # 2) 只追加「比 series 最後一天更新」的籌碼日（勿把歷史缺日接到尾端）
+    last_day = max(out["date"])
+    for day in sorted(by_day):
+        if day <= last_day or day in have:
+            continue
+        row = by_day[day]
+        out["date"].append(day)
+        have.add(day)
+        for col in chart_cols:
+            if col == "date":
+                continue
+            if col not in out:
+                out[col] = [None] * (len(out["date"]) - 1)
+            out[col].append(None)
+        _write_chip(len(out["date"]) - 1, row)
+
+    return out
 
 
 def _append_newer_external_to_series(series: dict, chart_cols: dict, lookback: int) -> dict:
