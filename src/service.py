@@ -434,7 +434,7 @@ def _chip_payload(chip: pd.DataFrame | None, frame_last: pd.Series, frame_last_d
 
 
 def _append_newer_chip_to_series(series: dict, chart_cols: dict, chip: pd.DataFrame | None) -> dict:
-    """籌碼常比 TX 日K／外部市場早或晚到：回填已有日期，並補上尚未出現的籌碼日。"""
+    """籌碼常比 TX 日K 早到或缺日：回填、插入區間內缺口、並追加更新的籌碼日。"""
     from .risk.groups import score_chip
     from .risk.position import chip_exposure_cap
 
@@ -470,6 +470,14 @@ def _append_newer_chip_to_series(series: dict, chart_cols: dict, chip: pd.DataFr
         if col != "date" and col not in out:
             out[col] = [None] * n
 
+    def _blank_row() -> None:
+        for col in chart_cols:
+            if col == "date":
+                continue
+            if col not in out:
+                out[col] = [None] * (len(out["date"]) - 1)
+            out[col].append(None)
+
     def _write_chip(idx: int, row: pd.Series) -> None:
         for col in chip_keys:
             if col not in out:
@@ -489,7 +497,7 @@ def _append_newer_chip_to_series(series: dict, chart_cols: dict, chip: pd.DataFr
             except Exception:
                 pass
 
-    # 1) 回填：series 已有該日但籌碼欄是空的（常見於外部市場先補了日期）
+    # 1) 回填已有日期
     for i, day in enumerate(list(out["date"])):
         row = by_day.get(day)
         if row is None:
@@ -498,21 +506,39 @@ def _append_newer_chip_to_series(series: dict, chart_cols: dict, chip: pd.DataFr
         if i < len(spots) and spots[i] is None:
             _write_chip(i, row)
 
-    # 2) 只追加「比 series 最後一天更新」的籌碼日（勿把歷史缺日接到尾端）
+    have = set(out["date"])
+    first_day = min(out["date"])
     last_day = max(out["date"])
+
+    # 2) 插入區間內缺口（例：日K 缺 9/16、籌碼有 9/16）
+    gap_days = [d for d in sorted(by_day) if first_day < d < last_day and d not in have]
+    for day in gap_days:
+        row = by_day[day]
+        # 插在第一個更大日期之前，保持時間序
+        insert_at = next((i for i, d in enumerate(out["date"]) if d > day), len(out["date"]))
+        out["date"].insert(insert_at, day)
+        for col in list(out.keys()):
+            if col == "date":
+                continue
+            if not isinstance(out[col], list):
+                continue
+            # 對齊長度：若之前較短先補
+            while len(out[col]) < len(out["date"]) - 1:
+                out[col].append(None)
+            out[col].insert(insert_at, None)
+        _write_chip(insert_at, row)
+        have.add(day)
+
+    # 3) 追加比最後一天更新的籌碼日
     for day in sorted(by_day):
         if day <= last_day or day in have:
             continue
         row = by_day[day]
         out["date"].append(day)
-        have.add(day)
-        for col in chart_cols:
-            if col == "date":
-                continue
-            if col not in out:
-                out[col] = [None] * (len(out["date"]) - 1)
-            out[col].append(None)
+        _blank_row()
         _write_chip(len(out["date"]) - 1, row)
+        have.add(day)
+        last_day = day
 
     return out
 
