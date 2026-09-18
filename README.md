@@ -29,6 +29,8 @@ npm run dev
 
 選填 API key：複製 `.env.example` 為 `.env`，填入 `FINMIND_TOKEN`。
 
+**Render 務必設定 `FINMIND_TOKEN`**：雲端 IP 對 FinMind 常出現 HTTP 402，沒 token 時 `/api/dashboard` 會失敗。
+
 ## 公開給別人用（線上網址）
 
 **GitHub Pages 不行**——它只能放靜態網頁，跑不了這個專案的 Python API。

@@ -1,14 +1,44 @@
 """從 FinMind 抓取台指期近月日K資料（可含夜盤）。"""
 
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pandas as pd
 import requests
 
-from .config import FINMIND_API_URL, FINMIND_TOKEN, FUTURES_ID
+from .config import CACHE_DIR, FINMIND_API_URL, FINMIND_TOKEN, FUTURES_ID
 
 _RAW_TTL = 300
 _raw_cache: dict[tuple[str, str, str], tuple[float, pd.DataFrame]] = {}
+_RAW_CACHE_FILE = CACHE_DIR / "tx_futures_daily_raw.csv"
+
+
+def _load_disk_raw() -> pd.DataFrame:
+    if not _RAW_CACHE_FILE.exists():
+        return pd.DataFrame()
+    try:
+        return pd.read_csv(_RAW_CACHE_FILE)
+    except Exception:
+        return pd.DataFrame()
+
+
+def _save_disk_raw(df: pd.DataFrame) -> None:
+    if df is None or df.empty:
+        return
+    try:
+        existing = _load_disk_raw()
+        if not existing.empty:
+            merged = pd.concat([existing, df], ignore_index=True)
+            # 以 date + trading_session + contract_date 去重（欄位可能略有差異）
+            subset = [c for c in ("date", "trading_session", "contract_date") if c in merged.columns]
+            if subset:
+                merged = merged.drop_duplicates(subset=subset, keep="last")
+            else:
+                merged = merged.drop_duplicates(keep="last")
+            df = merged
+        df.to_csv(_RAW_CACHE_FILE, index=False)
+    except OSError:
+        pass
 
 
 def _fetch_raw(futures_id: str, start_date: str, end_date: str) -> pd.DataFrame:
@@ -29,14 +59,42 @@ def _fetch_raw(futures_id: str, start_date: str, end_date: str) -> pd.DataFrame:
     if FINMIND_TOKEN:
         params["token"] = FINMIND_TOKEN
 
-    resp = requests.get(FINMIND_API_URL, params=params, timeout=30)
-    resp.raise_for_status()
-    payload = resp.json()
-    if payload.get("status") != 200:
-        raise RuntimeError(f"FinMind API 錯誤: {payload.get('msg', payload)}")
+    try:
+        resp = requests.get(FINMIND_API_URL, params=params, timeout=30)
+        if resp.status_code in (401, 402, 403, 429):
+            raise RuntimeError(
+                f"FinMind 日K不可用（HTTP {resp.status_code}）。"
+                "請在 Render Environment 設定有效的 FINMIND_TOKEN，或稍後再試。"
+            )
+        resp.raise_for_status()
+        payload = resp.json()
+        if payload.get("status") != 200:
+            raise RuntimeError(f"FinMind API 錯誤: {payload.get('msg', payload)}")
 
-    data = payload.get("data", [])
-    df = pd.DataFrame(data) if data else pd.DataFrame()
+        data = payload.get("data", [])
+        df = pd.DataFrame(data) if data else pd.DataFrame()
+        if not df.empty:
+            _save_disk_raw(df)
+            _raw_cache[key] = (now, df)
+            return df.copy()
+    except Exception as exc:
+        cached = _load_disk_raw()
+        if not cached.empty and "date" in cached.columns:
+            cached = cached.copy()
+            cached["_d"] = pd.to_datetime(cached["date"], errors="coerce")
+            lo = pd.Timestamp(start_date)
+            hi = pd.Timestamp(end_date)
+            cached = cached[(cached["_d"] >= lo) & (cached["_d"] <= hi)].drop(columns=["_d"])
+            if not cached.empty:
+                _raw_cache[key] = (now, cached)
+                return cached.copy()
+        raise RuntimeError(f"台指日K抓取失敗且無可用快取：{exc}") from exc
+
+    # API 成功但空資料 → 仍試快取
+    cached = _load_disk_raw()
+    if not cached.empty:
+        _raw_cache[key] = (now, cached)
+        return cached.copy()
     _raw_cache[key] = (now, df)
     return df.copy()
 
