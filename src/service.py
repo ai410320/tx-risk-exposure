@@ -291,9 +291,20 @@ def build_dashboard_payload(lookback: int, percentile: float) -> dict:
         series[col] = _series_values(frame[col], kind)
 
     # 台指日盤尚未結算時，frame 可能停在昨天；把外部市場「當日真實列」補進 series
-    series = _append_newer_external_to_series(series, chart_cols, lookback)
-    # 法人籌碼常比 TX 日K 早到：把較新的籌碼日補進 series，避免籌碼頁看不到
-    series = _append_newer_chip_to_series(series, chart_cols, chip)
+    try:
+        series = _append_newer_external_to_series(series, chart_cols, lookback)
+    except Exception as exc:
+        # 外部市場失敗不應讓整個 dashboard 掛掉
+        import logging
+
+        logging.getLogger("uvicorn.error").warning("append external failed: %s", exc)
+    try:
+        # 法人籌碼常比 TX 日K 早到／或缺日：回填與插洞
+        series = _append_newer_chip_to_series(series, chart_cols, chip)
+    except Exception as exc:
+        import logging
+
+        logging.getLogger("uvicorn.error").warning("append chip failed: %s", exc)
 
     month_dev_out = {
         "date": pd.to_datetime(month_dev_series["date"]).dt.strftime("%Y-%m-%d").tolist()
@@ -514,20 +525,34 @@ def _append_newer_chip_to_series(series: dict, chart_cols: dict, chip: pd.DataFr
     gap_days = [d for d in sorted(by_day) if first_day < d < last_day and d not in have]
     for day in gap_days:
         row = by_day[day]
-        # 插在第一個更大日期之前，保持時間序
         insert_at = next((i for i, d in enumerate(out["date"]) if d > day), len(out["date"]))
         out["date"].insert(insert_at, day)
+        target_len = len(out["date"])
         for col in list(out.keys()):
-            if col == "date":
+            if col == "date" or not isinstance(out[col], list):
                 continue
-            if not isinstance(out[col], list):
-                continue
-            # 對齊長度：若之前較短先補
-            while len(out[col]) < len(out["date"]) - 1:
+            # 先對齊到插入前長度，再插入 None
+            while len(out[col]) < target_len - 1:
                 out[col].append(None)
-            out[col].insert(insert_at, None)
+            if len(out[col]) == target_len - 1:
+                out[col].insert(insert_at, None)
+            elif len(out[col]) < target_len:
+                out[col].append(None)
+            # 若異常偏長，截斷避免後續錯位
+            if len(out[col]) > target_len:
+                out[col] = out[col][:target_len]
         _write_chip(insert_at, row)
         have.add(day)
+
+    # 最終對齊所有 list 欄位長度
+    n_final = len(out["date"])
+    for col, vals in list(out.items()):
+        if col == "date" or not isinstance(vals, list):
+            continue
+        if len(vals) < n_final:
+            out[col] = vals + [None] * (n_final - len(vals))
+        elif len(vals) > n_final:
+            out[col] = vals[:n_final]
 
     # 3) 追加比最後一天更新的籌碼日
     for day in sorted(by_day):
@@ -536,6 +561,14 @@ def _append_newer_chip_to_series(series: dict, chart_cols: dict, chip: pd.DataFr
         row = by_day[day]
         out["date"].append(day)
         _blank_row()
+        # 對齊非 chart_cols 的 list
+        n_now = len(out["date"])
+        for col, vals in list(out.items()):
+            if col == "date" or not isinstance(vals, list):
+                continue
+            while len(vals) < n_now:
+                vals.append(None)
+            out[col] = vals
         _write_chip(len(out["date"]) - 1, row)
         have.add(day)
         last_day = day

@@ -72,7 +72,16 @@ def dashboard(
     lookback: int = Query(REVERSAL_LOOKBACK_DAYS, ge=250, le=1500),
     percentile: float = Query(DEV_PERCENTILE_ALERT, ge=50, le=99),
 ):
-    return build_dashboard_payload(lookback, percentile)
+    try:
+        return build_dashboard_payload(lookback, percentile)
+    except Exception as exc:
+        logger.exception("dashboard failed")
+        from fastapi.responses import JSONResponse
+
+        return JSONResponse(
+            {"ok": False, "error": str(exc), "type": type(exc).__name__},
+            status_code=500,
+        )
 
 
 if DIST.is_dir():
