@@ -138,6 +138,12 @@ export function overviewComboOption(
     const v = series.exposure?.[i]
     if (v != null) exposureByDate.set(d, v)
   })
+  const sizeEventByDate = new Map()
+  ;(series.date || []).forEach((d, i) => {
+    const label = series.size_event?.[i]
+    const kind = series.size_event_kind?.[i]
+    if (label && kind && kind !== 'hold') sizeEventByDate.set(d, { label, kind })
+  })
   // 日K（含夜盤）可能多出「僅夜盤／結算」日；Risk 用日盤序列 → 以 asof 向前帶值，避免圖上出現空值斷裂
   const scores = asofSeries(dates, scoreByDate)
   const exposures = asofSeries(dates, exposureByDate).map((v) => (v == null ? null : v * 100))
@@ -145,6 +151,36 @@ export function overviewComboOption(
     showLabel: !compact,
   })
   const dateMarkSilent = selectedDateMarkLine(dates, selectedDate, { showLabel: false })
+
+  const sizeMarkPoints = dates
+    .map((d, i) => {
+      const ev = sizeEventByDate.get(d)
+      if (!ev) return null
+      const row = candle[i]
+      if (!row) return null
+      const isAdd = ev.kind === 'add'
+      const y = isAdd ? row[2] : row[3] // low / high
+      const color = isAdd ? '#2e7d32' : ev.kind === 'hard_reduce' ? '#b71c1c' : '#e65100'
+      return {
+        name: ev.label,
+        coord: [d, y],
+        value: ev.label,
+        symbol: 'pin',
+        symbolSize: compact ? 30 : 38,
+        symbolRotate: isAdd ? 180 : 0,
+        itemStyle: { color },
+        label: {
+          show: true,
+          formatter: '{c}',
+          color: '#fff',
+          fontSize: compact ? 9 : 11,
+          fontWeight: 700,
+          position: isAdd ? 'bottom' : 'top',
+          distance: 2,
+        },
+      }
+    })
+    .filter(Boolean)
 
   const scoreMarkData = compact
     ? [
@@ -265,6 +301,21 @@ export function overviewComboOption(
         yAxisIndex: 0,
         ...CANDLE_STYLE,
         markLine: dateMark,
+        markPoint: sizeMarkPoints.length
+          ? {
+              animation: false,
+              data: sizeMarkPoints,
+              tooltip: {
+                formatter(p) {
+                  const date = p?.data?.coord?.[0]
+                  const kind = sizeEventByDate.get(date)?.kind
+                  const map = { add: '加碼', reduce: '早減', hard_reduce: '強減' }
+                  const tip = map[kind] || '加減碼'
+                  return `${date || ''}<br/>${tip} ${p?.value || ''}`
+                },
+              },
+            }
+          : undefined,
       },
       {
         type: 'line',

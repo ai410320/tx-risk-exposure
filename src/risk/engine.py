@@ -8,6 +8,7 @@ from .groups import apply_group_scores
 from .indicators import enrich_risk_indicators
 from .position import apply_exposure
 from .score import aggregate_risk
+from .size_events import apply_size_events
 
 
 def _merge_on_day(left: pd.DataFrame, right: pd.DataFrame, cols: list[str] | None = None) -> pd.DataFrame:
@@ -73,6 +74,7 @@ def build_risk_frame(
     df = apply_group_scores(df, include_external=include_external, include_chip=include_chip)
     df = aggregate_risk(df, include_external=include_external, include_chip=include_chip)
     df = apply_exposure(df)
+    df = apply_size_events(df)
 
     high = pd.to_numeric(df["high"], errors="coerce")
     ma20 = pd.to_numeric(df["ma20"], errors="coerce")

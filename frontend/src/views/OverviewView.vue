@@ -319,7 +319,8 @@ function fmtPct(n, digits = 1) {
 <template>
   <h2 class="page-title">台指轉折點 × 動態部位（Baseline）</h2>
   <p class="page-cap">
-    Risk Score 0～100 → Recommended Exposure。標的：TX；B≥16 早減；回撤累進減碼（8%/12%/18%→70%/50%/25%）；砍倉後需結構恢復才加回；跌深後有轉折提示。點圖或下拉可查看歷史某日。
+    Risk Score 0～100 → Recommended Exposure。標的：TX；B≥16 早減；回撤累進減碼（8%/12%/18%→70%/50%/25%）；砍倉後需結構恢復才加回；跌深後有轉折提示。
+    日Ｋ上的綠／橘紅標（如 1.8x／0.8x）是槓桿加減碼參考事件，曝險仍以 Exposure 為準。點圖或下拉可查看歷史某日。
   </p>
 
   <div class="toolbar">
