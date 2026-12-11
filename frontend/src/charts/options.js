@@ -469,6 +469,192 @@ export function overviewComboOption(
   }
 }
 
+/** 加減碼專頁：單一日Ｋ + 明顯倍率標籤 */
+export function sizeSizingOption(series, selectedDate = null, windowSize = 160, compact = false) {
+  const n = Math.max(1, Math.min(windowSize || 160, series.date?.length || 160))
+  const dates = last(series.date || [], n)
+  const start = (series.date || []).length - dates.length
+  const candle = dates.map((_, i) => {
+    const idx = start + i
+    return [series.open?.[idx], series.close?.[idx], series.low?.[idx], series.high?.[idx]]
+  })
+  const ma20 = dates.map((_, i) => series.ma20?.[start + i] ?? null)
+  const ma60 = dates.map((_, i) => series.ma60?.[start + i] ?? null)
+  const sizeMult = dates.map((_, i) => series.size_mult?.[start + i] ?? null)
+  const sizeLabel = dates.map((_, i) => series.size_label?.[start + i] ?? null)
+  const sizeEvent = dates.map((_, i) => series.size_event?.[start + i] ?? '')
+  const sizeKind = dates.map((_, i) => series.size_event_kind?.[start + i] ?? '')
+
+  function colorFor(kind, label) {
+    if (kind === 'add') return '#2e7d32'
+    if (kind === 'hard_reduce') return '#b71c1c'
+    if (kind === 'reduce') return '#e65100'
+    if (kind === 'hold') return '#546e7a'
+    const mult = Number(String(label || '').replace('x', ''))
+    if (mult <= 0.5) return '#b71c1c'
+    if (mult <= 0.8) return '#e65100'
+    if (mult >= 1.5) return '#2e7d32'
+    return '#546e7a'
+  }
+
+  const marks = []
+  dates.forEach((d, i) => {
+    const row = candle[i]
+    if (!row || row[3] == null || row[2] == null) return
+    const hi = Number(row[3])
+    const lo = Number(row[2])
+    if (!Number.isFinite(hi) || !Number.isFinite(lo)) return
+    const kind = sizeKind[i]
+    const eventLabel = sizeEvent[i]
+    const label = eventLabel || (i === dates.length - 1 ? sizeLabel[i] : null)
+    if (!label) return
+    // 事件日都標；最後一根若無事件也標「目前」
+    const isCurrentOnly = !eventLabel && i === dates.length - 1
+    const text = isCurrentOnly ? `目前 ${label}` : String(label)
+    const y = hi + Math.max((hi - lo) * 0.08, hi * 0.002)
+    marks.push({
+      value: [d, y],
+      name: text,
+      itemStyle: { color: colorFor(kind || '', label) },
+      label: {
+        show: true,
+        formatter: text,
+        position: 'top',
+        distance: 2,
+        color: '#fff',
+        fontSize: compact ? 11 : 13,
+        fontWeight: 700,
+        backgroundColor: colorFor(kind || '', label),
+        padding: [4, 8],
+        borderRadius: 4,
+      },
+      symbolSize: compact ? 10 : 12,
+    })
+  })
+
+  const dateMark = selectedDateMarkLine(dates, selectedDate, { showLabel: !compact })
+  const left = compact ? 44 : 56
+  const right = compact ? 28 : 36
+
+  return {
+    tooltip: {
+      trigger: 'axis',
+      confine: true,
+      formatter(params) {
+        const i = params?.[0]?.dataIndex
+        if (i == null || !dates[i]) return ''
+        const lines = [
+          dates[i],
+          `收盤：${fmt(candle[i]?.[1])}`,
+          `倍率：${sizeLabel[i] || '—'}（${sizeMult[i] == null ? '—' : Number(sizeMult[i]).toFixed(1)}x）`,
+        ]
+        if (sizeEvent[i]) {
+          const map = { add: '加碼', reduce: '早減', hard_reduce: '強減', hold: '維持' }
+          lines.push(`事件：${map[sizeKind[i]] || sizeKind[i]} ${sizeEvent[i]}`)
+        }
+        return lines.join('<br/>')
+      },
+    },
+    legend: { top: 0, type: 'scroll' },
+    dataZoom: linkedDataZoom(2),
+    axisPointer: { link: [{ xAxisIndex: 'all' }] },
+    grid: [
+      { left, right, top: compact ? 48 : 44, height: '62%' },
+      { left, right, top: '76%', bottom: compact ? 36 : 44 },
+    ],
+    xAxis: [
+      { type: 'category', data: dates, gridIndex: 0, show: false },
+      {
+        type: 'category',
+        data: dates,
+        gridIndex: 1,
+        axisLabel: timeAxisLabel(dates, { compact }),
+        boundaryGap: true,
+      },
+    ],
+    yAxis: [
+      {
+        gridIndex: 0,
+        scale: true,
+        name: compact ? '' : '點位',
+        min: (v) => v.min - (v.max - v.min) * 0.1,
+        max: (v) => v.max + (v.max - v.min) * 0.28,
+        axisLabel: { fontSize: compact ? 9 : 11, hideOverlap: true },
+      },
+      {
+        gridIndex: 1,
+        min: 0.3,
+        max: 2.0,
+        name: compact ? '' : '倍率',
+        axisLabel: { fontSize: compact ? 9 : 11 },
+      },
+    ],
+    series: [
+      {
+        type: 'candlestick',
+        name: 'TX 日K',
+        data: candle,
+        xAxisIndex: 0,
+        yAxisIndex: 0,
+        clip: false,
+        ...CANDLE_STYLE,
+        markLine: dateMark,
+      },
+      {
+        type: 'line',
+        name: 'MA20',
+        data: ma20,
+        xAxisIndex: 0,
+        yAxisIndex: 0,
+        showSymbol: false,
+        lineStyle: { color: '#ff9800', width: 1.5 },
+      },
+      {
+        type: 'line',
+        name: 'MA60',
+        data: ma60,
+        xAxisIndex: 0,
+        yAxisIndex: 0,
+        showSymbol: false,
+        lineStyle: { color: '#7b1fa2', width: 1.5 },
+      },
+      {
+        type: 'scatter',
+        name: '加減碼標籤',
+        data: marks,
+        xAxisIndex: 0,
+        yAxisIndex: 0,
+        clip: false,
+        z: 30,
+        symbol: 'circle',
+        label: { show: true },
+      },
+      {
+        type: 'line',
+        name: 'size_mult',
+        data: sizeMult,
+        xAxisIndex: 1,
+        yAxisIndex: 1,
+        showSymbol: true,
+        symbolSize: 7,
+        step: 'end',
+        lineStyle: { color: '#1565c0', width: 2 },
+        areaStyle: { color: 'rgba(21,101,192,0.08)' },
+        markLine: {
+          symbol: 'none',
+          silent: true,
+          data: [
+            { yAxis: 1.0, lineStyle: { type: 'dashed', color: '#90a4ae' }, label: { formatter: '1.0x' } },
+            { yAxis: 0.8, lineStyle: { type: 'dashed', color: '#ef6c00' }, label: { formatter: '0.8x' } },
+            { yAxis: 0.5, lineStyle: { type: 'dashed', color: '#c62828' }, label: { formatter: '0.5x' } },
+            { yAxis: 1.5, lineStyle: { type: 'dashed', color: '#2e7d32' }, label: { formatter: '1.5x' } },
+          ],
+        },
+      },
+    ],
+  }
+}
+
 export function trendOption(series, selectedDate = null, windowSize = 160) {
   const n = Math.max(1, Math.min(windowSize || 160, series.date?.length || 160))
   const dates = last(series.date, n)

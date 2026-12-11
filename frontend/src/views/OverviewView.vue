@@ -448,11 +448,11 @@ function fmtPct(n, digits = 1) {
   </p>
 
   <div class="card size-guide-card">
-    <h3>槓桿加減碼怎麼用（日Ｋ倍率）</h3>
-    <p class="page-cap">
-      這是給「長期偏多、但口數槓桿偏高」用的：告訴你相對平常滿倉該放幾倍，不是預測明天漲跌。
-      圖上針標只在「倍率變動」那天出現；沒變動的日子看下面「目前倍率」即可。
-    </p>
+      <h3>槓桿加減碼怎麼用（日Ｋ倍率）</h3>
+      <p class="page-cap">
+        這是給「長期偏多、但口數槓桿偏高」用的：告訴你相對平常滿倉該放幾倍，不是預測明天漲跌。
+        圖上標籤請到側欄 <router-link to="/size">槓桿加減碼</router-link> 專頁看（較清楚）；這裡先看「目前倍率」。
+      </p>
     <div class="banner" :class="biasClass(sizeGuide.tone)" style="margin-bottom:10px">
       {{ scoreAsOf ? `${scoreAsOfDate}（asof）` : selectedDate }}｜{{ sizeGuide.title }}
       <span v-if="sizeEventKind && sizeEventKind !== 'hold'" class="muted">｜本日剛切到 {{ sizeEvent }}</span>

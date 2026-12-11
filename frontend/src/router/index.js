@@ -7,11 +7,13 @@ import BreadthView from '../views/BreadthView.vue'
 import ExternalView from '../views/ExternalView.vue'
 import ChipView from '../views/ChipView.vue'
 import MonthlyView from '../views/MonthlyView.vue'
+import SizeView from '../views/SizeView.vue'
 
 export default createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/', name: 'overview', component: OverviewView },
+    { path: '/size', name: 'size', component: SizeView },
     { path: '/chip', name: 'chip', component: ChipView },
     { path: '/outlook', name: 'outlook', component: OutlookView },
     { path: '/trend', name: 'trend', component: TrendView },

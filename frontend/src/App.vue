@@ -68,6 +68,7 @@ onUnmounted(() => timer && clearInterval(timer))
       </div>
       <nav class="nav">
         <router-link to="/">總覽／Risk</router-link>
+        <router-link to="/size">槓桿加減碼</router-link>
         <router-link to="/chip">籌碼／法人</router-link>
         <router-link to="/outlook">走勢判讀</router-link>
         <router-link to="/trend">趨勢與乖離</router-link>
