@@ -8,6 +8,11 @@ import {
   rowFromSeries,
 } from '../outlook/regime'
 import { buildPlaybook } from '../outlook/playbook'
+import {
+  buildRecoveryPlan,
+  loadRecoveryInputs,
+  saveRecoveryInputs,
+} from '../outlook/recovery'
 import { fmt, pct } from '../charts/options'
 import { CHART_RANGE_OPTIONS, linkedDataZoom, timeAxisLabel } from '../charts/range'
 
@@ -220,6 +225,46 @@ const recent = computed(() => {
   if (!s?.date?.length) return []
   return outlookRowsFrom(s.date.length - REVIEW_TRADING_DAYS).reverse()
 })
+
+const recoveryInputs = ref(loadRecoveryInputs())
+const recoveryChecked = ref({})
+
+watch(
+  recoveryInputs,
+  (v) => {
+    saveRecoveryInputs({
+      equity: Number(v.equity) || 0,
+      drawdownPct: Number(v.drawdownPct) || 0,
+      maxLots: Number(v.maxLots) || 1,
+      riskPerTradePct: Number(v.riskPerTradePct) || 1,
+    })
+  },
+  { deep: true },
+)
+
+watch(
+  () => playbook.value?.phase?.id,
+  () => {
+    recoveryChecked.value = {}
+  },
+)
+
+const recoveryPlan = computed(() => {
+  if (!playbook.value) return null
+  return buildRecoveryPlan(playbook.value, recoveryInputs.value)
+})
+
+function toggleRecoveryCheck(id) {
+  recoveryChecked.value = {
+    ...recoveryChecked.value,
+    [id]: !recoveryChecked.value[id],
+  }
+}
+
+function money(n) {
+  if (n == null || !Number.isFinite(Number(n))) return '—'
+  return Number(n).toLocaleString('zh-TW', { maximumFractionDigits: 0 })
+}
 </script>
 
 <template>
@@ -301,6 +346,85 @@ const recent = computed(() => {
       <p class="page-cap" style="margin-top:8px">
         盤整期原則：不追高、不翻空；回測 MA20～MA60 且收盤站穩才加；日收破 MA60 先降碼。
       </p>
+    </div>
+
+    <div v-if="recoveryPlan" class="card recovery-card">
+      <h3>防守 → 回補檢查清單</h3>
+      <p class="page-cap">
+        依你的帳損與口數上限，對應當日情勢給出階段與建議口數。用來避免討本，不是獲利保證；參數會存在本機。
+      </p>
+
+      <div class="recovery-inputs">
+        <label>
+          帳戶權益（約）
+          <input v-model.number="recoveryInputs.equity" type="number" min="0" step="10000" />
+        </label>
+        <label>
+          目前回撤％
+          <input v-model.number="recoveryInputs.drawdownPct" type="number" min="0" max="100" step="0.5" />
+        </label>
+        <label>
+          可接受最大口數
+          <input v-model.number="recoveryInputs.maxLots" type="number" min="1" max="50" step="1" />
+        </label>
+        <label>
+          單筆風險％上限
+          <input v-model.number="recoveryInputs.riskPerTradePct" type="number" min="0.25" max="5" step="0.25" />
+        </label>
+      </div>
+
+      <div class="banner" :class="biasClass(recoveryPlan.severity.tone)" style="margin-top:12px">
+        {{ recoveryPlan.summary }}
+      </div>
+
+      <div class="metrics" style="margin-top:12px">
+        <div class="metric">
+          <div class="label">回補階段</div>
+          <div class="value" style="font-size:16px">{{ recoveryPlan.stage.label }}</div>
+        </div>
+        <div class="metric">
+          <div class="label">帳損等級</div>
+          <div class="value" style="font-size:16px">{{ recoveryPlan.severity.label }}</div>
+        </div>
+        <div class="metric">
+          <div class="label">建議口數</div>
+          <div class="value" style="font-size:16px">{{ recoveryPlan.suggestedLots }}</div>
+        </div>
+        <div class="metric">
+          <div class="label">回撤後口數上限</div>
+          <div class="value" style="font-size:16px">{{ recoveryPlan.softCap }}</div>
+        </div>
+        <div class="metric">
+          <div class="label">約當虧損金額</div>
+          <div class="value" style="font-size:16px">{{ money(recoveryPlan.lossAmt) }}</div>
+        </div>
+        <div class="metric">
+          <div class="label">單筆風險預算</div>
+          <div class="value" style="font-size:16px">{{ money(recoveryPlan.riskBudget) }}</div>
+        </div>
+      </div>
+
+      <p class="page-cap" style="margin-top:8px">{{ recoveryPlan.stage.goal }}</p>
+
+      <ul class="recovery-checks">
+        <li
+          v-for="c in recoveryPlan.checks"
+          :key="c.id"
+          class="recovery-check"
+          :class="{ on: recoveryChecked[c.id], hint: c.doneHint && !recoveryChecked[c.id] }"
+          @click="toggleRecoveryCheck(c.id)"
+        >
+          <span class="box" aria-hidden="true">{{ recoveryChecked[c.id] ? '✓' : '' }}</span>
+          <span>{{ c.text }}</span>
+        </li>
+      </ul>
+
+      <div class="recovery-donts">
+        <h4 class="playbook-h">今天不要做</h4>
+        <ul class="playbook-list">
+          <li v-for="(d, i) in recoveryPlan.donts" :key="i">{{ d }}</li>
+        </ul>
+      </div>
     </div>
 
     <div class="grid-2">
@@ -421,5 +545,82 @@ const recent = computed(() => {
   padding-left: 1.2em;
   color: #334155;
   line-height: 1.55;
+}
+.recovery-inputs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px 12px;
+  margin-top: 10px;
+}
+.recovery-inputs label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: #64748b;
+}
+.recovery-inputs input {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 15px;
+  box-sizing: border-box;
+}
+.recovery-checks {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.recovery-check {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  cursor: pointer;
+  line-height: 1.45;
+  color: #334155;
+  user-select: none;
+}
+.recovery-check .box {
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  border: 1.5px solid #94a3b8;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: #0f766e;
+}
+.recovery-check.on {
+  background: #f0fdfa;
+  border-color: #99f6e4;
+}
+.recovery-check.on .box {
+  background: #ccfbf1;
+  border-color: #14b8a6;
+}
+.recovery-check.hint {
+  border-color: #fcd34d;
+  background: #fffbeb;
+}
+.recovery-donts {
+  margin-top: 14px;
+  padding-top: 8px;
+  border-top: 1px solid #e2e8f0;
+}
+@media (max-width: 720px) {
+  .recovery-inputs {
+    grid-template-columns: 1fr 1fr;
+  }
 }
 </style>

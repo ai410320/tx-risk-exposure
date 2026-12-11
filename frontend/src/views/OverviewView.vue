@@ -358,7 +358,7 @@ function fmtPct(n, digits = 1) {
   </div>
   <p v-if="playbook" class="page-cap">
     {{ playbook.phase.plain }}
-    詳見「走勢判讀」的操作劇本與點位帶。
+    詳見「走勢判讀」的操作劇本、點位帶，以及「防守 → 回補」檢查清單。
   </p>
   <p v-if="scoreAsOf" class="page-cap" style="color:#b45309">
     選定日 {{ selectedDate }} 尚無日盤 Risk／Exposure（常見於盤中未結算，或僅補了外部市場）。上方分數為前一評分日 {{ scoreAsOfDate }} 的 asof 值；盤中請另看即時試算。
