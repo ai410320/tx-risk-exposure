@@ -143,7 +143,8 @@ export function overviewComboOption(
   ;(series.date || []).forEach((d, i) => {
     const label = series.size_event?.[i]
     const kind = series.size_event_kind?.[i]
-    if (label && kind && kind !== 'hold') sizeEventByDate.set(d, { label, kind })
+    // hold 也標出來，否則變回 1.0x 時圖上會空白
+    if (label && kind) sizeEventByDate.set(d, { label: String(label), kind: String(kind) })
     if (series.size_label?.[i]) sizeLabelByDate.set(d, String(series.size_label[i]))
   })
   // 日K（含夜盤）可能多出「僅夜盤／結算」日；Risk 用日盤序列 → 以 asof 向前帶值，避免圖上出現空值斷裂
@@ -155,31 +156,43 @@ export function overviewComboOption(
   })
   const dateMarkSilent = selectedDateMarkLine(dates, selectedDate, { showLabel: false })
 
+  function sizeColor(kind, label) {
+    if (kind === 'add') return '#2e7d32'
+    if (kind === 'hard_reduce') return '#b71c1c'
+    if (kind === 'reduce') return '#e65100'
+    if (kind === 'hold') return '#546e7a'
+    const mult = Number(String(label || '').replace('x', ''))
+    if (mult <= 0.5) return '#b71c1c'
+    if (mult <= 0.8) return '#e65100'
+    if (mult >= 1.5) return '#2e7d32'
+    return '#546e7a'
+  }
+
   const sizeMarkPoints = dates
     .map((d, i) => {
       const ev = sizeEventByDate.get(d)
       if (!ev) return null
       const row = candle[i]
       if (!row) return null
+      const hi = Number(row[3])
+      const lo = Number(row[2])
+      if (!Number.isFinite(hi) || !Number.isFinite(lo)) return null
       const isAdd = ev.kind === 'add'
-      const y = isAdd ? row[2] : row[3] // low / high
-      const color = isAdd ? '#2e7d32' : ev.kind === 'hard_reduce' ? '#b71c1c' : '#e65100'
+      // 標在燭內側，避免被 grid 上緣裁切
+      const y = isAdd ? lo + (hi - lo) * 0.15 : hi - (hi - lo) * 0.15
       return {
         name: ev.label,
         coord: [d, y],
         value: ev.label,
-        symbol: 'pin',
-        symbolSize: compact ? 30 : 38,
-        symbolRotate: isAdd ? 180 : 0,
-        itemStyle: { color },
+        symbol: 'roundRect',
+        symbolSize: [compact ? 40 : 48, compact ? 18 : 22],
+        itemStyle: { color: sizeColor(ev.kind, ev.label) },
         label: {
           show: true,
           formatter: '{c}',
           color: '#fff',
-          fontSize: compact ? 9 : 11,
+          fontSize: compact ? 10 : 12,
           fontWeight: 700,
-          position: isAdd ? 'bottom' : 'top',
-          distance: 2,
         },
       }
     })
@@ -192,25 +205,43 @@ export function overviewComboOption(
     const hasPin = sizeMarkPoints.some((p) => p.coord?.[0] === d)
     if (!hasPin) {
       const label = sizeLabelsAsof[lastIdx]
-      const mult = Number(String(label).replace('x', ''))
-      const color = mult <= 0.5 ? '#b71c1c' : mult <= 0.8 ? '#e65100' : mult >= 1.5 ? '#2e7d32' : '#475569'
+      const hi = Number(candle[lastIdx][3])
+      const lo = Number(candle[lastIdx][2])
+      const y = Number.isFinite(hi) && Number.isFinite(lo) ? hi - (hi - lo) * 0.12 : hi
       sizeMarkPoints.push({
         name: `目前 ${label}`,
-        coord: [d, candle[lastIdx][3]],
+        coord: [d, y],
         value: `目前 ${label}`,
         symbol: 'roundRect',
-        symbolSize: [compact ? 58 : 72, compact ? 22 : 26],
-        itemStyle: { color },
+        symbolSize: [compact ? 64 : 78, compact ? 20 : 24],
+        itemStyle: { color: sizeColor('', label) },
         label: {
           show: true,
           formatter: '{c}',
           color: '#fff',
-          fontSize: compact ? 9 : 11,
+          fontSize: compact ? 10 : 12,
           fontWeight: 700,
         },
       })
     }
   }
+
+  // scatter 備援（比 candlestick.markPoint 更不容易被裁切）
+  const sizeScatter = sizeMarkPoints.map((p) => ({
+    value: [p.coord[0], p.coord[1]],
+    name: p.value,
+    itemStyle: { color: p.itemStyle.color },
+    label: {
+      show: true,
+      formatter: p.value,
+      color: '#fff',
+      fontSize: compact ? 10 : 12,
+      fontWeight: 700,
+      backgroundColor: p.itemStyle.color,
+      padding: [3, 6],
+      borderRadius: 4,
+    },
+  }))
 
   const scoreMarkData = compact
     ? [
@@ -295,8 +326,8 @@ export function overviewComboOption(
           showMinLabel: false,
           showMaxLabel: false,
         },
-        min: (v) => v.min - (v.max - v.min) * 0.08,
-        max: (v) => v.max + (v.max - v.min) * 0.08,
+        min: (v) => v.min - (v.max - v.min) * 0.12,
+        max: (v) => v.max + (v.max - v.min) * 0.22,
       },
       {
         gridIndex: 1,
@@ -329,23 +360,45 @@ export function overviewComboOption(
         data: candle,
         xAxisIndex: 0,
         yAxisIndex: 0,
+        clip: false,
         ...CANDLE_STYLE,
         markLine: dateMark,
         markPoint: sizeMarkPoints.length
           ? {
               animation: false,
+              clip: false,
               data: sizeMarkPoints,
               tooltip: {
                 formatter(p) {
                   const date = p?.data?.coord?.[0]
                   const kind = sizeEventByDate.get(date)?.kind
-                  const map = { add: '加碼', reduce: '早減', hard_reduce: '強減' }
+                  const map = { add: '加碼', reduce: '早減', hard_reduce: '強減', hold: '維持' }
                   const tip = map[kind] || '加減碼'
                   return `${date || ''}<br/>${tip} ${p?.value || ''}`
                 },
               },
             }
           : undefined,
+      },
+      {
+        type: 'scatter',
+        name: '加減碼倍率',
+        data: sizeScatter,
+        xAxisIndex: 0,
+        yAxisIndex: 0,
+        clip: false,
+        z: 20,
+        symbol: 'circle',
+        symbolSize: compact ? 8 : 10,
+        label: { show: true, position: 'top', distance: 4 },
+        tooltip: {
+          formatter(p) {
+            const date = Array.isArray(p?.value) ? p.value[0] : p?.name
+            const kind = sizeEventByDate.get(date)?.kind
+            const map = { add: '加碼', reduce: '早減', hard_reduce: '強減', hold: '維持' }
+            return `${date || ''}<br/>${map[kind] || '倍率'} ${p?.name || ''}`
+          },
+        },
       },
       {
         type: 'line',
