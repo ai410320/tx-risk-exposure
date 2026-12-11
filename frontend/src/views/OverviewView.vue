@@ -201,6 +201,85 @@ const washoutRecent = computed(() => Boolean(atScored('washout_recent')))
 const meta = computed(() => levelFromRisk(risk.value, riskLevel.value))
 const readingLine = computed(() => riskReadingLine(risk.value))
 const action = computed(() => actionFromExposure(exposure.value))
+const sizeMult = computed(() => {
+  const v = atScored('size_mult')
+  return v == null ? null : Number(v)
+})
+const sizeLabel = computed(() => {
+  const v = atScored('size_label')
+  return v ? String(v) : null
+})
+const sizeEvent = computed(() => {
+  const v = atScored('size_event')
+  return v ? String(v) : ''
+})
+const sizeEventKind = computed(() => {
+  const v = atScored('size_event_kind')
+  return v ? String(v) : ''
+})
+const sizeGuide = computed(() => {
+  const m = sizeMult.value
+  if (m == null) {
+    return {
+      tone: 'neutral',
+      title: '尚無加減碼倍率',
+      doNow: '等日盤評分齊備後再看。',
+      vsExposure: '',
+    }
+  }
+  const expPct = exposure.value == null ? null : Math.round(exposure.value * 100)
+  const vs =
+    expPct == null
+      ? '曝險仍以系統 Exposure 為準。'
+      : `系統 Exposure 約 ${expPct}%；槓桿口數請取「倍率」與 Exposure 較嚴的一邊。`
+  if (m <= 0.5) {
+    return {
+      tone: 'bear',
+      title: `強減 ${sizeLabel.value}`,
+      doNow: '把台指期口數降到平常滿倉的一半左右（或更低）。例：平常做 2 口 → 先降到 1 口或空手觀望。',
+      vsExposure: vs,
+    }
+  }
+  if (m <= 0.8) {
+    return {
+      tone: 'bear',
+      title: `早減 ${sizeLabel.value}`,
+      doNow: '先減掉約兩成口數，不要加碼攤平。例：平常 2 口 → 先變成約 1～2 口偏輕。',
+      vsExposure: vs,
+    }
+  }
+  if (m >= 1.5) {
+    return {
+      tone: 'bull',
+      title: `加碼參考 ${sizeLabel.value}`,
+      doNow: '只有在 Exposure 也允許時才考慮加；從核心部位往上加，不要一次加滿。例：平常 2 口 → 可往 3 口試，仍受 Exposure 上限。',
+      vsExposure: vs,
+    }
+  }
+  return {
+    tone: 'neutral',
+    title: `基準 ${sizeLabel.value}`,
+    doNow: '維持你的核心多單口數，不追高也不因小波動砍光。例：平常做幾口就繼續幾口。',
+    vsExposure: vs,
+  }
+})
+const recentSizeEvents = computed(() => {
+  const s = store.series
+  if (!s?.date?.length) return []
+  const out = []
+  for (let i = s.date.length - 1; i >= 0 && out.length < 8; i -= 1) {
+    const kind = s.size_event_kind?.[i]
+    const label = s.size_event?.[i]
+    if (!kind || !label || kind === 'hold') continue
+    out.push({
+      date: s.date[i],
+      label: String(label),
+      kind: String(kind),
+      close: s.close?.[i],
+    })
+  }
+  return out
+})
 const playbook = computed(() => {
   if (scoredIndex.value < 0) return null
   const r = rowFromSeries(store.series, scoredIndex.value)
@@ -320,7 +399,7 @@ function fmtPct(n, digits = 1) {
   <h2 class="page-title">台指轉折點 × 動態部位（Baseline）</h2>
   <p class="page-cap">
     Risk Score 0～100 → Recommended Exposure。標的：TX；B≥16 早減；回撤累進減碼（8%/12%/18%→70%/50%/25%）；砍倉後需結構恢復才加回；跌深後有轉折提示。
-    日Ｋ上的綠／橘紅標（如 1.8x／0.8x）是槓桿加減碼參考事件，曝險仍以 Exposure 為準。點圖或下拉可查看歷史某日。
+    點圖或下拉可查看歷史某日。
   </p>
 
   <div class="toolbar">
@@ -367,6 +446,67 @@ function fmtPct(n, digits = 1) {
   <p v-if="meta.hint" class="page-cap" :style="nearWarning ? 'color:#b45309;font-weight:600' : ''">
     {{ meta.hint }}
   </p>
+
+  <div class="card size-guide-card">
+    <h3>槓桿加減碼怎麼用（日Ｋ倍率）</h3>
+    <p class="page-cap">
+      這是給「長期偏多、但口數槓桿偏高」用的：告訴你相對平常滿倉該放幾倍，不是預測明天漲跌。
+      圖上針標只在「倍率變動」那天出現；沒變動的日子看下面「目前倍率」即可。
+    </p>
+    <div class="banner" :class="biasClass(sizeGuide.tone)" style="margin-bottom:10px">
+      {{ scoreAsOf ? `${scoreAsOfDate}（asof）` : selectedDate }}｜{{ sizeGuide.title }}
+      <span v-if="sizeEventKind && sizeEventKind !== 'hold'" class="muted">｜本日剛切到 {{ sizeEvent }}</span>
+      <span v-else class="muted">｜本日倍率未變</span>
+    </div>
+    <div class="metrics">
+      <div class="metric">
+        <div class="label">目前倍率</div>
+        <div class="value" style="font-size:22px">{{ sizeLabel || '—' }}</div>
+      </div>
+      <div class="metric">
+        <div class="label">系統 Exposure</div>
+        <div class="value">{{ exposure == null ? '—' : `${Math.round(exposure * 100)}%` }}</div>
+      </div>
+      <div class="metric">
+        <div class="label">你該做的事</div>
+        <div class="value" style="font-size:14px;line-height:1.45;font-weight:500">{{ sizeGuide.doNow }}</div>
+      </div>
+    </div>
+    <p class="page-cap" style="margin-top:8px">{{ sizeGuide.vsExposure }}</p>
+    <div class="size-legend">
+      <span class="lg add">綠 1.5x／1.8x＝可考慮加</span>
+      <span class="lg hold">1.0x＝維持核心</span>
+      <span class="lg reduce">橘 0.8x＝早減</span>
+      <span class="lg hard">紅 0.5x＝強減</span>
+    </div>
+    <ol class="size-steps">
+      <li>先看 <strong>Exposure %</strong>（系統還允許多少曝險）。</li>
+      <li>再看 <strong>目前倍率</strong>（槓桿口數相對平常滿倉該縮或加多少）。</li>
+      <li>兩邊取嚴：例如 Exposure 50% 且倍率 0.5x → 口數大約是平常的一半再打折，偏防守。</li>
+      <li>只有出現綠標／倍率升到 1.5x 以上，且 Exposure 也回升，才分批加回。</li>
+    </ol>
+    <div v-if="recentSizeEvents.length" class="recent-size">
+      <h4 class="playbook-h">最近加減碼事件（點列可跳日期）</h4>
+      <table>
+        <thead><tr><th>日期</th><th>事件</th><th>收盤</th></tr></thead>
+        <tbody>
+          <tr
+            v-for="e in recentSizeEvents"
+            :key="e.date + e.label"
+            class="click-row"
+            :class="{ active: e.date === selectedDate }"
+            @click="pickDate(e.date)"
+          >
+            <td>{{ e.date }}</td>
+            <td>
+              <span class="size-pill" :class="e.kind">{{ e.kind === 'add' ? '加碼' : e.kind === 'hard_reduce' ? '強減' : '早減' }} {{ e.label }}</span>
+            </td>
+            <td>{{ fmt(e.close) }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
 
   <div v-if="earlyAlerts.length" class="card">
     <h3>前瞻／盤中警戒（不用等收盤）</h3>
@@ -455,8 +595,8 @@ function fmtPct(n, digits = 1) {
   <div class="card chart-card chart-card--overview">
     <h3>Risk × Exposure × 日K／MA20</h3>
     <p class="page-cap">
-      上：日K（含夜盤）+ MA20；中：最高 vs MA20；下：Risk／Exposure。點圖切換日期。
-      底部藍色時間軸可左右拖動區間。
+      上：日K（含夜盤）+ MA20；針標＝倍率<strong>剛變動</strong>日（綠加／紅減）；右側／最新常會再標「目前倍率」。
+      中：最高 vs MA20；下：Risk／Exposure。點圖切換日期；底部時間軸可拖動。
     </p>
     <BaseChart
       :option="option"
@@ -587,3 +727,47 @@ function fmtPct(n, digits = 1) {
   </div>
   <p class="page-cap">更新時間：{{ store.updatedAt }}｜Risk Score 是機率式風險管理模型，不保證預測最高點。</p>
 </template>
+
+<style scoped>
+.size-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 4px;
+}
+.size-legend .lg {
+  font-size: 12px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #f1f5f9;
+  color: #334155;
+}
+.size-legend .lg.add { background: #e8f5e9; color: #1b5e20; }
+.size-legend .lg.reduce { background: #fff3e0; color: #e65100; }
+.size-legend .lg.hard { background: #ffebee; color: #b71c1c; }
+.size-steps {
+  margin: 8px 0 0;
+  padding-left: 1.2em;
+  color: #334155;
+  line-height: 1.55;
+  font-size: 14px;
+}
+.recent-size {
+  margin-top: 12px;
+}
+.playbook-h {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: #475569;
+}
+.size-pill {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.size-pill.add { background: #e8f5e9; color: #1b5e20; }
+.size-pill.reduce { background: #fff3e0; color: #e65100; }
+.size-pill.hard_reduce { background: #ffebee; color: #b71c1c; }
+</style>

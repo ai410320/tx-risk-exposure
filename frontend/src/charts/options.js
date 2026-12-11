@@ -139,14 +139,17 @@ export function overviewComboOption(
     if (v != null) exposureByDate.set(d, v)
   })
   const sizeEventByDate = new Map()
+  const sizeLabelByDate = new Map()
   ;(series.date || []).forEach((d, i) => {
     const label = series.size_event?.[i]
     const kind = series.size_event_kind?.[i]
     if (label && kind && kind !== 'hold') sizeEventByDate.set(d, { label, kind })
+    if (series.size_label?.[i]) sizeLabelByDate.set(d, String(series.size_label[i]))
   })
   // 日K（含夜盤）可能多出「僅夜盤／結算」日；Risk 用日盤序列 → 以 asof 向前帶值，避免圖上出現空值斷裂
   const scores = asofSeries(dates, scoreByDate)
   const exposures = asofSeries(dates, exposureByDate).map((v) => (v == null ? null : v * 100))
+  const sizeLabelsAsof = asofSeries(dates, sizeLabelByDate)
   const dateMark = selectedDateMarkLine(dates, selectedDate, {
     showLabel: !compact,
   })
@@ -181,6 +184,33 @@ export function overviewComboOption(
       }
     })
     .filter(Boolean)
+
+  // 最新一根補「目前倍率」徽章（倍率沒變時圖上否則會空白）
+  const lastIdx = dates.length - 1
+  if (lastIdx >= 0 && sizeLabelsAsof[lastIdx] && candle[lastIdx]) {
+    const d = dates[lastIdx]
+    const hasPin = sizeMarkPoints.some((p) => p.coord?.[0] === d)
+    if (!hasPin) {
+      const label = sizeLabelsAsof[lastIdx]
+      const mult = Number(String(label).replace('x', ''))
+      const color = mult <= 0.5 ? '#b71c1c' : mult <= 0.8 ? '#e65100' : mult >= 1.5 ? '#2e7d32' : '#475569'
+      sizeMarkPoints.push({
+        name: `目前 ${label}`,
+        coord: [d, candle[lastIdx][3]],
+        value: `目前 ${label}`,
+        symbol: 'roundRect',
+        symbolSize: [compact ? 58 : 72, compact ? 22 : 26],
+        itemStyle: { color },
+        label: {
+          show: true,
+          formatter: '{c}',
+          color: '#fff',
+          fontSize: compact ? 9 : 11,
+          fontWeight: 700,
+        },
+      })
+    }
+  }
 
   const scoreMarkData = compact
     ? [
