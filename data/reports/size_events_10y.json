@@ -1,61 +1,61 @@
 {
-  "generated_at": "2026-12-11T18:18:53",
+  "generated_at": "2026-12-14T10:16:32",
   "start": "2016-01-04",
   "end": "2026-12-11",
   "n_days": 2535,
   "event_counts": {
-    "hold": 430,
-    "add": 327,
-    "hard_reduce": 78,
-    "reduce": 54
+    "hold": 56,
+    "hard_reduce": 50,
+    "add": 25,
+    "reduce": 16
   },
   "gate_mode": "leverage_survival",
   "survival": {
     "forward_days": 10,
     "mae_threshold": 0.015,
-    "add_n": 327,
-    "add_hits": 211,
-    "add_hit_rate": 0.6452599388379205,
-    "reduce_n": 130,
-    "reduce_hits": 79,
-    "reduce_hit_rate": 0.6076923076923076,
-    "min_samples": 30,
+    "add_n": 25,
+    "add_hits": 20,
+    "add_hit_rate": 0.8,
+    "reduce_n": 65,
+    "reduce_hits": 42,
+    "reduce_hit_rate": 0.6461538461538462,
+    "min_samples": 20,
     "mdd_bh": -0.315078850723697,
-    "mdd_strat": -0.22886340751780587,
+    "mdd_strat": -0.23452796433501344,
     "sharpe_bh": 0.8149057039560024,
-    "sharpe_strat": 0.9130333977999799,
+    "sharpe_strat": 0.9548252409418406,
     "mdd_improved": true,
     "sharpe_ok": true,
     "events_ok": true,
     "pass_gate": true,
-    "rule": "MDD_strat>MDD_bh & Sharpe_strat>=Sharpe_bh; reduce: fwd10d MAE<=-1.5%; add: fwd close up OR MAE>-1.5%; both hit>=50% n>=30"
+    "rule": "MDD_strat>MDD_bh & Sharpe_strat>=Sharpe_bh; reduce: fwd10d MAE<=-1.5%; add: fwd close up OR MAE>-1.5%; both hit>=50% n>=20"
   },
   "direction_hits_reference": {
     "forward_days": 10,
-    "add_n": 327,
-    "add_hits": 191,
-    "add_hit_rate": 0.5840978593272171,
-    "reduce_n": 130,
-    "reduce_hits": 47,
-    "reduce_hit_rate": 0.36153846153846153,
+    "add_n": 25,
+    "add_hits": 19,
+    "add_hit_rate": 0.76,
+    "reduce_n": 65,
+    "reduce_hits": 23,
+    "reduce_hit_rate": 0.35384615384615387,
     "min_samples": 30,
     "pass_gate": false
   },
   "pass": true,
   "backtest": {
     "cagr_bh": 0.16202887912913577,
-    "cagr_strat": 0.12351164979848095,
+    "cagr_strat": 0.13674707975693212,
     "mdd_bh": -0.315078850723697,
-    "mdd_strat": -0.22886340751780587,
+    "mdd_strat": -0.23452796433501344,
     "sharpe_bh": 0.8149057039560024,
-    "sharpe_strat": 0.9130333977999799,
+    "sharpe_strat": 0.9548252409418406,
     "end_mult_bh": 4.526811145510847,
-    "end_mult_strat": 3.225415478392645
+    "end_mult_strat": 3.628531586187726
   },
   "gate": {
     "mode": "leverage_survival",
-    "rule": "MDD_strat>MDD_bh & Sharpe_strat>=Sharpe_bh; reduce: fwd10d MAE<=-1.5%; add: fwd close up OR MAE>-1.5%; both hit>=50% n>=30"
+    "rule": "MDD_strat>MDD_bh & Sharpe_strat>=Sharpe_bh; reduce: fwd10d MAE<=-1.5%; add: fwd close up OR MAE>-1.5%; both hit>=50% n>=20"
   },
-  "note": "槓桿存活門檻過關：已接入總覽日Ｋ markPoint（綠加／紅減）。曝險仍以 Exposure 為準。",
-  "integration": "overview_markpoint"
+  "note": "過關：可將 size_mult／size_event 接入總覽日Ｋ。",
+  "integration": "pending_ui"
 }

@@ -3,6 +3,10 @@
 
 相對核心多單 1.0x；只在檔位改變的收盤日打標。
 規則僅用 Data[<=t]，無未來函數。
+
+設計目標（槓桿風控、降頻）：
+- 減碼可以較快（保命）
+- 加回要確認＋最短持有，避免 1.5x↔1.0x 天天翻
 """
 
 from __future__ import annotations
@@ -14,14 +18,18 @@ import pandas as pd
 
 EventKind = Literal["add", "hold", "reduce", "hard_reduce", ""]
 
-# 檔位（由強到弱）；標籤用顯示字串
+# 檔位（由強到弱）。降頻後取消 1.8x，加碼頂多 1.5x
 BUCKETS = (
-    (1.8, "1.8x", "add"),
     (1.5, "1.5x", "add"),
     (1.0, "1.0x", "hold"),
     (0.8, "0.8x", "reduce"),
     (0.5, "0.5x", "hard_reduce"),
 )
+
+# 非緊急升降：至少隔這麼多交易日才允許再換檔
+MIN_HOLD_DAYS = 5
+# 加碼／由減碼加回：原始訊號需連續這麼多日
+CONFIRM_UP_DAYS = 2
 
 
 def _f(v, default=np.nan) -> float:
@@ -57,9 +65,11 @@ def compute_size_mult_row(
     score_b: float,
     risk_score: float,
     washout_recent: bool,
+    below_ma20_streak: int = 0,
+    above_ma20_streak: int = 0,
 ) -> float:
     """
-    單日倍率（連續值，之後再量化到檔位）。
+    單日「原始」目標倍率（尚未做滯後／最短持有）。
 
     優先級：強減 > 早減 > 加碼 > 基準 1.0
     """
@@ -79,42 +89,48 @@ def compute_size_mult_row(
     above_ma20 = np.isfinite(c) and np.isfinite(m20) and c > m20
     above_ma60 = np.isfinite(c) and np.isfinite(m60) and c > m60
     slope_up = slope >= 0
-    atr_hot = atr_p >= 80.0
-    weak_3d = r3 <= -0.02
+    atr_hot = atr_p >= 85.0
+    weak_3d = r3 <= -0.025
     weak_day = r1 < 0
 
-    # 強減：深回撤／高 Risk，或跌破 MA60 且已有壓力（避免牛市假跌破）
-    if risk >= 55.0 or dd >= 0.12 or (below_ma60 and (dd >= 0.08 or weak_3d or risk >= 48.0)):
+    # 強減：深回撤／高 Risk，或跌破 MA60 且壓力明確
+    if risk >= 55.0 or dd >= 0.12 or (below_ma60 and (dd >= 0.09 or weak_3d or risk >= 50.0)):
         return 0.5
 
-    # 早減：比現行 Exposure 更靈敏，但改為複合確認（單破 MA20 不夠）
+    # 早減：門檻提高，避免淺回檔就降
     early_reduce = False
-    if dd >= 0.08:
+    if dd >= 0.09:
         early_reduce = True
-    elif below_ma20 and weak_3d and (dd >= 0.05 or (atr_hot and weak_day) or b >= 14.0):
+    elif below_ma20_streak >= 2 and weak_3d and (dd >= 0.06 or atr_hot or b >= 14.0):
         early_reduce = True
-    elif below_ma20 and dd >= 0.06 and weak_day:
+    elif below_ma20_streak >= 3 and dd >= 0.07 and weak_day:
         early_reduce = True
     if early_reduce:
         return 0.8
 
-    # 加碼：長線可做多 + 收復 MA20 + 動能轉正 + ATR 未極端
-    long_ok = above_ma60 or washout_recent
-    momentum_ok = above_ma20 and slope_up and r1 >= 0
-    atr_ok = atr_p < 90.0
-    if long_ok and momentum_ok and atr_ok:
-        # washout 後強反彈給更高檔
-        if washout_recent and r1 >= 0.02:
-            return 1.8
-        if washout_recent or (above_ma60 and slope_up and dd <= 0.02):
+    # 加碼：收緊——要站穩 MA60＋MA20，且非過熱；washout 反彈不再一碰就 1.5x
+    add_ok = (
+        above_ma60
+        and above_ma20_streak >= 2
+        and slope_up
+        and r1 >= 0
+        and dd <= 0.03
+        and atr_p < 85.0
+        and b < 14.0
+        and risk < 40.0
+    )
+    if add_ok:
+        return 1.5
+
+    # washout 後僅在「站回 MA20 連續 ≥2 日且收復動能」才給加碼，否則維持 1.0
+    if washout_recent and above_ma20_streak >= 2 and slope_up and r1 >= 0 and atr_p < 90.0 and risk < 48.0:
+        if above_ma60:
             return 1.5
         return 1.0
 
-    # 基準：結構偏多且無減碼
     if above_ma20 and not below_ma60:
         return 1.0
 
-    # 淺弱但不構成減碼事件檔：仍用 1.0（避免噪音減碼）
     return 1.0
 
 
@@ -124,6 +140,8 @@ def apply_size_events(
     washout_dd: float = 0.12,
     washout_risk: float = 55.0,
     washout_lookback: int = 20,
+    min_hold_days: int = MIN_HOLD_DAYS,
+    confirm_up_days: int = CONFIRM_UP_DAYS,
 ) -> pd.DataFrame:
     """
     在已含指標（與可選 risk／score_B）的日K上計算 size_mult／事件。
@@ -172,17 +190,40 @@ def apply_size_events(
         m20 = pd.to_numeric(out["ma20"], errors="coerce")
         out["ma20_slope"] = m20 / m20.shift(5) - 1
 
+    ma20 = pd.to_numeric(out["ma20"], errors="coerce") if "ma20" in out.columns else pd.Series(np.nan, index=out.index)
+    below_streak = 0
+    above_streak = 0
     recent_dd: list[float] = []
     recent_risk: list[float] = []
+    raw_hist: list[float] = []
+
     mults: list[float] = []
     buckets: list[float] = []
     labels: list[str] = []
     events: list[str] = []
     kinds: list[str] = []
+
     prev_bucket: float | None = None
+    days_in_bucket = 0
 
     for i in range(n):
         row = out.iloc[i]
+        close = _f(row.get("close"))
+        m20v = _f(ma20.iloc[i]) if i < len(ma20) else np.nan
+        if np.isfinite(close) and np.isfinite(m20v):
+            if close < m20v:
+                below_streak += 1
+                above_streak = 0
+            elif close > m20v:
+                above_streak += 1
+                below_streak = 0
+            else:
+                below_streak = 0
+                above_streak = 0
+        else:
+            below_streak = 0
+            above_streak = 0
+
         dd = _f(row.get("dd_from_high20"), 0.0)
         risk = _f(row.get("risk_score"), 0.0)
         recent_dd.append(dd if np.isfinite(dd) else 0.0)
@@ -192,8 +233,8 @@ def apply_size_events(
             recent_risk.pop(0)
         washout_recent = max(recent_dd) >= washout_dd or max(recent_risk) >= washout_risk
 
-        mult = compute_size_mult_row(
-            close=_f(row.get("close")),
+        raw = compute_size_mult_row(
+            close=close,
             ma20=_f(row.get("ma20")),
             ma60=_f(row.get("ma60")),
             ma20_slope=_f(row.get("ma20_slope"), 0.0),
@@ -204,8 +245,38 @@ def apply_size_events(
             score_b=_f(row.get("score_B"), 0.0),
             risk_score=risk,
             washout_recent=washout_recent,
+            below_ma20_streak=below_streak,
+            above_ma20_streak=above_streak,
         )
-        bucket, label, kind = _bucket_of(mult)
+        raw_bucket, _, _ = _bucket_of(raw)
+        raw_hist.append(float(raw_bucket))
+        if len(raw_hist) > confirm_up_days:
+            raw_hist.pop(0)
+
+        # --- 滯後狀態機 ---
+        if prev_bucket is None:
+            chosen = float(raw_bucket)
+        else:
+            emergency_down = raw_bucket + 1e-9 < prev_bucket and raw_bucket <= 0.5 + 1e-9
+            soft_down = raw_bucket + 1e-9 < prev_bucket and raw_bucket <= 0.8 + 1e-9
+            want_up = raw_bucket > prev_bucket + 1e-9
+            confirmed_up = want_up and len(raw_hist) >= confirm_up_days and all(
+                x + 1e-9 >= raw_bucket for x in raw_hist[-confirm_up_days:]
+            )
+            can_change = days_in_bucket >= min_hold_days
+
+            if emergency_down:
+                # 強減：立刻降，不受最短持有限制
+                chosen = float(raw_bucket)
+            elif soft_down and (can_change or days_in_bucket >= 3):
+                # 早減：可較快，但仍至少撐 3 日（除非已滿最短持有）
+                chosen = float(raw_bucket)
+            elif confirmed_up and can_change:
+                chosen = float(raw_bucket)
+            else:
+                chosen = float(prev_bucket)
+
+        bucket, label, kind = _bucket_of(chosen)
         mults.append(float(bucket))
         buckets.append(float(bucket))
         labels.append(label)
@@ -213,12 +284,15 @@ def apply_size_events(
         if prev_bucket is None:
             events.append("")
             kinds.append("")
+            days_in_bucket = 1
         elif abs(bucket - prev_bucket) > 1e-9:
             events.append(label)
             kinds.append(kind)
+            days_in_bucket = 1
         else:
             events.append("")
             kinds.append("")
+            days_in_bucket += 1
         prev_bucket = bucket
 
     out["size_mult"] = mults
@@ -230,9 +304,8 @@ def apply_size_events(
 
 
 def size_mult_to_exposure(mult: float) -> float:
-    """回測用：倍率 → 0～1 曝險近似（1.0x → 0.70 核心；1.8x → 1.0）。"""
+    """回測用：倍率 → 0～1 曝險近似（1.0x → 0.70 核心；1.5x → 0.95）。"""
     m = _f(mult, 1.0)
     if not np.isfinite(m):
         return 0.70
-    # 線性映射：0.5→0.35, 0.8→0.55, 1.0→0.70, 1.5→0.90, 1.8→1.00
     return float(np.clip(0.20 + 0.50 * m, 0.05, 1.0))

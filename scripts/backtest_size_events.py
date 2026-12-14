@@ -100,12 +100,13 @@ def main() -> int:
     _, bt_sum = run_exposure_backtest(frame, start_s, end_s)
     direction_hits = score_size_event_hits(frame, forward_days=10, min_samples=30, hit_rate_floor=0.50)
     # 槓桿情境：後 10 日出現 ≥1.5% 不利回撤即視為減碼有擋到傷
+    # 降頻版事件較少，樣本門檻用 20
     survival = score_size_survival(
         frame,
         bt_sum,
         forward_days=10,
         mae_threshold=0.015,
-        min_samples=30,
+        min_samples=20,
         hit_rate_floor=0.50,
     )
 

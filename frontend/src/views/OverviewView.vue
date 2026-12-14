@@ -474,7 +474,7 @@ function fmtPct(n, digits = 1) {
     </div>
     <p class="page-cap" style="margin-top:8px">{{ sizeGuide.vsExposure }}</p>
     <div class="size-legend">
-      <span class="lg add">綠 1.5x／1.8x＝可考慮加</span>
+      <span class="lg add">綠 1.5x＝可考慮加</span>
       <span class="lg hold">1.0x＝維持核心</span>
       <span class="lg reduce">橘 0.8x＝早減</span>
       <span class="lg hard">紅 0.5x＝強減</span>

@@ -163,7 +163,7 @@ function kindText(kind) {
   <p class="page-cap">{{ guide }}</p>
 
   <div class="size-legend">
-    <span class="lg add">1.5x／1.8x 加碼</span>
+    <span class="lg add">1.5x 加碼</span>
     <span class="lg hold">1.0x 維持</span>
     <span class="lg reduce">0.8x 早減</span>
     <span class="lg hard">0.5x 強減</span>
