@@ -469,7 +469,7 @@ export function overviewComboOption(
   }
 }
 
-/** 加減碼專頁：單一日Ｋ + 明顯倍率標籤 */
+/** 加減碼專頁：單一日Ｋ + 明顯倍率標籤。series 可含 size_mult_base 作為對照線（實驗頁）。 */
 export function sizeSizingOption(series, selectedDate = null, windowSize = 160, compact = false) {
   const n = Math.max(1, Math.min(windowSize || 160, series.date?.length || 160))
   const dates = last(series.date || [], n)
@@ -481,6 +481,8 @@ export function sizeSizingOption(series, selectedDate = null, windowSize = 160, 
   const ma20 = dates.map((_, i) => series.ma20?.[start + i] ?? null)
   const ma60 = dates.map((_, i) => series.ma60?.[start + i] ?? null)
   const sizeMult = dates.map((_, i) => series.size_mult?.[start + i] ?? null)
+  const sizeMultBase = dates.map((_, i) => series.size_mult_base?.[start + i] ?? null)
+  const hasBaseCompare = sizeMultBase.some((v) => v != null)
   const sizeLabel = dates.map((_, i) => series.size_label?.[start + i] ?? null)
   const sizeEvent = dates.map((_, i) => series.size_event?.[start + i] ?? '')
   const sizeKind = dates.map((_, i) => series.size_event_kind?.[start + i] ?? '')
@@ -548,6 +550,9 @@ export function sizeSizingOption(series, selectedDate = null, windowSize = 160, 
           `收盤：${fmt(candle[i]?.[1])}`,
           `倍率：${sizeLabel[i] || '—'}（${sizeMult[i] == null ? '—' : Number(sizeMult[i]).toFixed(1)}x）`,
         ]
+        if (hasBaseCompare && sizeMultBase[i] != null) {
+          lines.push(`正式倍率：${Number(sizeMultBase[i]).toFixed(1)}x`)
+        }
         if (sizeEvent[i]) {
           const map = { add: '加碼', reduce: '早減', hard_reduce: '強減', hold: '維持' }
           lines.push(`事件：${map[sizeKind[i]] || sizeKind[i]} ${sizeEvent[i]}`)
@@ -629,9 +634,23 @@ export function sizeSizingOption(series, selectedDate = null, windowSize = 160, 
         symbol: 'circle',
         label: { show: true },
       },
+      ...(hasBaseCompare
+        ? [
+            {
+              type: 'line',
+              name: '正式 size_mult',
+              data: sizeMultBase,
+              xAxisIndex: 1,
+              yAxisIndex: 1,
+              showSymbol: false,
+              step: 'end',
+              lineStyle: { color: '#90a4ae', width: 1.5, type: 'dashed' },
+            },
+          ]
+        : []),
       {
         type: 'line',
-        name: 'size_mult',
+        name: hasBaseCompare ? '籌碼閘控倍率' : 'size_mult',
         data: sizeMult,
         xAxisIndex: 1,
         yAxisIndex: 1,

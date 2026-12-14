@@ -8,12 +8,15 @@ import ExternalView from '../views/ExternalView.vue'
 import ChipView from '../views/ChipView.vue'
 import MonthlyView from '../views/MonthlyView.vue'
 import SizeView from '../views/SizeView.vue'
+import SizeChipLabView from '../views/SizeChipLabView.vue'
 
 export default createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/', name: 'overview', component: OverviewView },
     { path: '/size', name: 'size', component: SizeView },
+    // 實驗頁：不進導覽，直接開 /lab/size-chip
+    { path: '/lab/size-chip', name: 'size-chip-lab', component: SizeChipLabView },
     { path: '/chip', name: 'chip', component: ChipView },
     { path: '/outlook', name: 'outlook', component: OutlookView },
     { path: '/trend', name: 'trend', component: TrendView },
