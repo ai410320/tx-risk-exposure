@@ -124,6 +124,10 @@ const lowPcrFollowCall = computed(() => {
 
 <template>
   <h2 class="page-title">籌碼：三大法人現貨 × 期選留倉</h2>
+  <p class="page-cap lab-entry">
+    實驗（非正式、不在側欄）：
+    <router-link to="/lab/size-chip">籌碼閘控加減碼 →</router-link>
+  </p>
   <p class="page-cap">
     補上「誰在買／誰在避險」。計入 Risk 的 <strong>Group H（上限 10）</strong>：偏空籌碼會提高多單風險分。
     資料為交易所日結算後才齊；籌碼有時會比台指日K早一天到，頁面會先顯示最新籌碼日。
@@ -360,3 +364,10 @@ const lowPcrFollowCall = computed(() => {
     </p>
   </div>
 </template>
+
+<style scoped>
+.lab-entry a {
+  color: #1565c0;
+  font-weight: 600;
+}
+</style>

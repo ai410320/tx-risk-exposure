@@ -137,6 +137,7 @@ function ddText(dd) {
   <p class="page-cap">
     給台指期保證金操作：先判斷現在是趨勢、盤整還是轉折，再決定減碼保命或分批加回。
     槓桿倍率與 Exposure 取嚴；不是預測保證。
+    <span class="lab-entry">實驗頁：<router-link to="/lab/size-chip">籌碼閘控加減碼</router-link></span>
   </p>
 
   <div class="toolbar">
@@ -327,4 +328,13 @@ function ddText(dd) {
 .size-pill.reduce { background: #fff3e0; color: #e65100; }
 .size-pill.hard_reduce { background: #ffebee; color: #b71c1c; }
 .size-pill.hold { background: #eceff1; color: #455a64; }
+.lab-entry {
+  display: inline-block;
+  margin-left: 6px;
+  color: #64748b;
+  font-size: 13px;
+}
+.lab-entry a {
+  color: #1565c0;
+}
 </style>
