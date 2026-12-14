@@ -4,6 +4,9 @@ import { useDashboardStore } from '../stores/dashboard'
 import BaseChart from '../components/BaseChart.vue'
 import { fmt, sizeSizingOption } from '../charts/options'
 import { useNarrow } from '../charts/useNarrow'
+import { biasClass, rowFromSeries } from '../outlook/regime'
+import { buildPlaybook } from '../outlook/playbook'
+import { buildMarginPlan } from '../outlook/marginRegime'
 
 const store = useDashboardStore()
 const narrow = useNarrow()
@@ -34,9 +37,15 @@ function at(key) {
   return store.series[key]?.[i] ?? null
 }
 
+const playbook = computed(() => {
+  if (selectedIndex.value < 0) return null
+  const row = rowFromSeries(store.series, selectedIndex.value)
+  return row ? buildPlaybook(row, store.series, selectedIndex.value) : null
+})
+
 const sizeLabel = computed(() => {
   const v = at('size_label')
-  return v ? String(v) : '—'
+  return v ? String(v) : null
 })
 const sizeMult = computed(() => {
   const v = at('size_mult')
@@ -50,19 +59,13 @@ const sizeKind = computed(() => {
   const v = at('size_event_kind')
   return v ? String(v) : ''
 })
-const exposure = computed(() => {
-  const v = at('exposure')
-  return v == null ? null : Number(v)
-})
 
-const guide = computed(() => {
-  const m = sizeMult.value
-  if (m == null) return '尚無倍率資料。'
-  if (m <= 0.5) return '強減：口數先降到平常滿倉的一半左右，或更低。'
-  if (m <= 0.8) return '早減：先減約兩成，不要加碼攤平。'
-  if (m >= 1.5) return '加碼參考：只有 Exposure 也允許時才分批加。'
-  return '基準：維持核心多單口數。'
-})
+const plan = computed(() =>
+  buildMarginPlan(playbook.value, {
+    sizeMult: sizeMult.value,
+    sizeLabel: sizeLabel.value,
+  }),
+)
 
 const option = computed(() =>
   sizeSizingOption(store.series, selectedDate.value, windowSize.value, narrow.value),
@@ -72,16 +75,24 @@ const recentEvents = computed(() => {
   const s = store.series
   if (!s?.date?.length) return []
   const out = []
-  for (let i = s.date.length - 1; i >= 0 && out.length < 30; i -= 1) {
+  for (let i = s.date.length - 1; i >= 0 && out.length < 20; i -= 1) {
     const kind = s.size_event_kind?.[i]
     const label = s.size_event?.[i]
     if (!kind || !label) continue
+    const row = rowFromSeries(s, i)
+    const pb = row ? buildPlaybook(row, s, i) : null
+    const mp = buildMarginPlan(pb, {
+      sizeMult: s.size_mult?.[i],
+      sizeLabel: s.size_label?.[i],
+    })
     out.push({
       date: s.date[i],
       label: String(label),
       kind: String(kind),
       close: s.close?.[i],
       exposure: s.exposure?.[i],
+      regime: mp?.regime?.label || '—',
+      action: mp?.action?.label || '—',
     })
   }
   return out
@@ -97,7 +108,6 @@ function onChartClick(params) {
   if (typeof date !== 'string' && params?.dataIndex != null) {
     date = chartDates.value[params.dataIndex]
   }
-  // scatter 點的 name 可能是「目前 0.5x」
   if (typeof date === 'string' && !chartDates.value.includes(date) && Array.isArray(params?.value)) {
     date = params.value[0]
   }
@@ -115,13 +125,18 @@ function kindText(kind) {
   if (kind === 'hold') return '維持'
   return kind || '—'
 }
+
+function ddText(dd) {
+  if (dd == null || Number.isNaN(Number(dd))) return '—'
+  return `${(Number(dd) * 100).toFixed(1)}%`
+}
 </script>
 
 <template>
-  <h2 class="page-title">槓桿加減碼（日Ｋ標籤）</h2>
+  <h2 class="page-title">轉折／盤整／趨勢</h2>
   <p class="page-cap">
-    專門看倍率標籤：綠＝可考慮加、灰＝維持、橘＝早減、紅＝強減。
-    下圖另有倍率折線。口數請再跟系統 Exposure 取嚴；這不是下單保證。
+    給台指期保證金操作：先判斷現在是趨勢、盤整還是轉折，再決定減碼保命或分批加回。
+    槓桿倍率與 Exposure 取嚴；不是預測保證。
   </p>
 
   <div class="toolbar">
@@ -136,51 +151,99 @@ function kindText(kind) {
     </button>
   </div>
 
-  <div class="metrics">
-    <div class="metric">
-      <div class="label">選定日</div>
-      <div class="value" style="font-size:18px">{{ selectedDate || '—' }}</div>
+  <template v-if="plan">
+    <div class="banner" :class="biasClass(plan.regime.tone)">
+      {{ selectedDate }}｜狀態：{{ plan.regime.label }}｜動作：{{ plan.action.label }}
+      <span class="muted">｜走法 {{ plan.pathTitle }}</span>
     </div>
-    <div class="metric">
-      <div class="label">目前倍率</div>
-      <div class="value" style="font-size:22px">{{ sizeLabel }}</div>
+    <p class="page-cap">{{ plan.regime.plain }}</p>
+
+    <div class="card hero-action" :class="biasClass(plan.regime.tone)">
+      <h3>保證金動作：{{ plan.action.label }}</h3>
+      <p>{{ plan.action.detail }}</p>
+      <div class="metrics" style="margin-top:12px">
+        <div class="metric">
+          <div class="label">市場狀態</div>
+          <div class="value" style="font-size:18px">{{ plan.regime.label }}</div>
+        </div>
+        <div class="metric">
+          <div class="label">Exposure 上限</div>
+          <div class="value">{{ plan.exposurePct == null ? '—' : `${plan.exposurePct}%` }}</div>
+        </div>
+        <div class="metric">
+          <div class="label">槓桿倍率</div>
+          <div class="value">{{ plan.sizeLabel || '—' }}</div>
+        </div>
+        <div class="metric">
+          <div class="label">Risk</div>
+          <div class="value">{{ plan.risk == null ? '—' : plan.risk.toFixed(1) }}</div>
+        </div>
+        <div class="metric">
+          <div class="label">距近高回撤</div>
+          <div class="value">{{ ddText(plan.dd) }}</div>
+        </div>
+        <div class="metric">
+          <div class="label">收盤</div>
+          <div class="value">{{ fmt(at('close')) }}</div>
+        </div>
+      </div>
+      <p v-if="sizeEvent" class="page-cap" style="margin-top:8px">
+        本日倍率事件：{{ kindText(sizeKind) }} {{ sizeEvent }}
+      </p>
+      <p v-else class="page-cap" style="margin-top:8px">本日倍率未變動（沿用上一檔）。</p>
     </div>
-    <div class="metric">
-      <div class="label">事件</div>
-      <div class="value" style="font-size:16px">
-        {{ sizeEvent ? `${kindText(sizeKind)} ${sizeEvent}` : '本日未變動' }}
+
+    <div class="grid-2">
+      <div class="card">
+        <h3>關鍵位</h3>
+        <div class="metrics">
+          <div v-for="lv in plan.levels" :key="lv.key" class="metric">
+            <div class="label">{{ lv.label }}</div>
+            <div class="value" style="font-size:16px">{{ lv.value }}</div>
+          </div>
+        </div>
+        <p class="page-cap" style="margin-top:10px"><strong>加碼參考：</strong>{{ plan.entry }}</p>
+        <p class="page-cap"><strong>減碼／失敗線：</strong>{{ plan.exit }}</p>
+      </div>
+      <div class="card">
+        <h3>今天怎麼做</h3>
+        <ol class="size-steps">
+          <li v-for="(c, i) in plan.checklist" :key="i">{{ c }}</li>
+        </ol>
+        <ul class="playbook-list" style="margin-top:10px">
+          <li v-for="(d, i) in plan.doNow" :key="'n'+i">{{ d }}</li>
+        </ul>
+        <h4 class="playbook-h" style="margin-top:12px">不要做</h4>
+        <ul class="playbook-list">
+          <li v-for="(a, i) in plan.avoid" :key="'a'+i">{{ a }}</li>
+        </ul>
       </div>
     </div>
-    <div class="metric">
-      <div class="label">Exposure</div>
-      <div class="value">{{ exposure == null ? '—' : `${Math.round(exposure * 100)}%` }}</div>
-    </div>
-    <div class="metric">
-      <div class="label">收盤</div>
-      <div class="value">{{ fmt(at('close')) }}</div>
-    </div>
-  </div>
-  <p class="page-cap">{{ guide }}</p>
+  </template>
+  <p v-else class="page-cap">尚無足夠資料判讀。請確認日Ｋ與 Risk 已載入。</p>
 
   <div class="size-legend">
-    <span class="lg add">1.5x 加碼</span>
-    <span class="lg hold">1.0x 維持</span>
-    <span class="lg reduce">0.8x 早減</span>
-    <span class="lg hard">0.5x 強減</span>
+    <span class="lg add">趨勢／可加</span>
+    <span class="lg hold">盤整／維持</span>
+    <span class="lg reduce">轉弱／早減</span>
+    <span class="lg hard">下降／強減</span>
   </div>
 
   <div class="card chart-card">
-    <h3>日Ｋ × 加減碼標籤</h3>
-    <p class="page-cap">上：K 線與標籤；下：倍率曲線。可拖時間軸；點圖切日期。</p>
-    <BaseChart :option="option" height="720px" @chart-click="onChartClick" @axis-click="onAxisClick" />
+    <h3>日Ｋ × 轉折標籤</h3>
+    <p class="page-cap">
+      上：K 線與較低頻的加減碼標籤；下：倍率曲線。用來對照「狀態何時切換」。
+      操作以上方保證金動作為準。
+    </p>
+    <BaseChart :option="option" height="680px" @chart-click="onChartClick" @axis-click="onAxisClick" />
   </div>
 
   <div class="card">
-    <h3>最近事件</h3>
-    <p class="page-cap">點列可切換上方日期。</p>
+    <h3>最近狀態切換（倍率事件）</h3>
+    <p class="page-cap">點列可跳日期，對照當時市場狀態與保證金動作。</p>
     <table>
       <thead>
-        <tr><th>日期</th><th>事件</th><th>收盤</th><th>Exposure</th></tr>
+        <tr><th>日期</th><th>狀態</th><th>動作</th><th>倍率</th><th>收盤</th><th>Exposure</th></tr>
       </thead>
       <tbody>
         <tr
@@ -191,6 +254,8 @@ function kindText(kind) {
           @click="pickDate(e.date)"
         >
           <td>{{ e.date }}</td>
+          <td>{{ e.regime }}</td>
+          <td>{{ e.action }}</td>
           <td>
             <span class="size-pill" :class="e.kind">{{ kindText(e.kind) }} {{ e.label }}</span>
           </td>
@@ -203,6 +268,20 @@ function kindText(kind) {
 </template>
 
 <style scoped>
+.hero-action h3 {
+  margin: 0 0 8px;
+  font-size: 20px;
+}
+.hero-action.bias-bull {
+  border-left: 4px solid #2e7d32;
+}
+.hero-action.bias-bear {
+  border-left: 4px solid #c62828;
+}
+.hero-action.bias-range,
+.hero-action.bias-neutral {
+  border-left: 4px solid #f9a825;
+}
 .size-legend {
   display: flex;
   flex-wrap: wrap;
@@ -219,6 +298,24 @@ function kindText(kind) {
 .size-legend .lg.add { background: #e8f5e9; color: #1b5e20; }
 .size-legend .lg.reduce { background: #fff3e0; color: #e65100; }
 .size-legend .lg.hard { background: #ffebee; color: #b71c1c; }
+.size-steps {
+  margin: 0;
+  padding-left: 1.2em;
+  color: #334155;
+  line-height: 1.55;
+  font-size: 14px;
+}
+.playbook-list {
+  margin: 0;
+  padding-left: 1.2em;
+  color: #334155;
+  line-height: 1.55;
+}
+.playbook-h {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: #475569;
+}
 .size-pill {
   display: inline-block;
   padding: 2px 8px;
